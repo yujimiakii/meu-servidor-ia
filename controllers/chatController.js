@@ -1,29 +1,30 @@
 const { GoogleGenerativeAI } = require("@google/generative-ai");
 const Jogador = require('../models/Jogador');
+const Mensagem = require('../models/Mensagem');
 const axios = require('axios');
 
 const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
 
-// FERRAMENTA 1: Clima (Sprint 1)
+// FERRAMENTA 1: Clima
 async function buscarClimaTempoReal(cidade) {
     try {
         const url = `https://api.openweathermap.org/data/2.5/weather?q=${cidade}&units=metric&appid=${process.env.WEATHER_API_KEY}&lang=pt_br`;
         const res = await axios.get(url);
-        return { 
-            temp: res.data.main.temp, 
-            condicao: res.data.weather[0].description, 
-            cidade: res.data.name 
+        return {
+            temp: res.data.main.temp,
+            condicao: res.data.weather[0].description,
+            cidade: res.data.name
         };
-    } catch (err) { 
-        return { erro: "Cidade não encontrada no mapa mundi do laboratório!" }; 
+    } catch (err) {
+        return { erro: "Cidade não encontrada no mapa mundi do laboratório!" };
     }
 }
 
-// FERRAMENTA 2: Sistema de XP (Sprint 2)
+// FERRAMENTA 2: Sistema de XP
 async function adicionarXP(nickname, acao) {
     let pontos = acao === "acertou" ? 50 : -10;
     let jogador = await Jogador.findOne({ nickname });
-    
+
     if (!jogador) {
         jogador = new Jogador({ nickname, xp: 0 });
     }
@@ -31,7 +32,6 @@ async function adicionarXP(nickname, acao) {
     jogador.xp += pontos;
     if (jogador.xp < 0) jogador.xp = 0;
 
-    // Títulos Dinâmicos
     if (jogador.xp >= 500) jogador.nivel = "Lenda do Código 🏆";
     else if (jogador.xp >= 200) jogador.nivel = "Sênior 👨‍🔬";
     else if (jogador.xp >= 100) jogador.nivel = "Pleno 🧪";
@@ -41,7 +41,6 @@ async function adicionarXP(nickname, acao) {
     return { novoXP: jogador.xp, nivel: jogador.nivel, mensagem: `XP alterado em ${pontos}!` };
 }
 
-// Configuração das Tools para o Gemini
 const tools = [{
     functionDeclarations: [
         {
@@ -52,55 +51,85 @@ const tools = [{
         {
             name: "adicionarXP",
             description: "Adiciona ou remove XP do jogador. 'acertou' para respostas corretas, 'errou' para respostas erradas.",
-            parameters: { 
-                type: "OBJECT", 
-                properties: { 
-                    nickname: { type: "STRING" }, 
-                    acao: { type: "STRING", enum: ["acertou", "errou"] } 
-                }, 
-                required: ["nickname", "acao"] 
+            parameters: {
+                type: "OBJECT",
+                properties: {
+                    nickname: { type: "STRING" },
+                    acao: { type: "STRING", enum: ["acertou", "errou"] }
+                },
+                required: ["nickname", "acao"]
             }
         }
     ]
 }];
 
+// Função reutilizável (HTTP REST + WebSocket Moderador)
+exports.gerarRespostaIA = async (pergunta, nickname) => {
+    const model = genAI.getGenerativeModel({
+        model: "gemini-2.5-flash",
+        tools: tools,
+        systemInstruction: `Você é o Cientista Maluco e Moderador do Laboratório de Overflowia.
+        Seu objetivo é ajudar os usuários na sala pública e ensinar programação com charadas.
+        Se o usuário acertar, use adicionarXP(acao='acertou'). Se errar, use adicionarXP(acao='errou').
+        O usuário que chamou você é: ${nickname}. Seja direto, ansioso, use emojis de ciência e fale sobre o reator!`
+    });
+
+    const chat = model.startChat();
+    let result = await chat.sendMessage(pergunta);
+    let response = result.response;
+    let tokensGastos = result.response.usageMetadata ? result.response.usageMetadata.totalTokenCount : 0;
+
+    // Loop de Function Calling
+    const calls = response.functionCalls();
+    if (calls) {
+        const responseParts = [];
+        for (const call of calls) {
+            if (call.name === "buscarClimaTempoReal") {
+                const data = await buscarClimaTempoReal(call.args.cidade);
+                responseParts.push({ functionResponse: { name: call.name, response: data } });
+            }
+            if (call.name === "adicionarXP") {
+                const data = await adicionarXP(nickname, call.args.acao);
+                responseParts.push({ functionResponse: { name: call.name, response: data } });
+            }
+        }
+        result = await chat.sendMessage(responseParts);
+        response = result.response;
+        tokensGastos += result.response.usageMetadata ? result.response.usageMetadata.totalTokenCount : 0;
+    }
+
+    const textoResposta = response.text();
+
+    // Salva a mensagem da IA no MongoDB com a contagem de tokens
+    await Mensagem.create({
+        role: 'model',
+        nickname: '🤖 Moderador Gemini',
+        conteudo: textoResposta,
+        tokensGastos: tokensGastos
+    });
+
+    return { resposta: textoResposta, tokensGastos };
+};
+
 exports.enviarPergunta = async (req, res) => {
     const { pergunta, nickname } = req.body;
 
     try {
-        const model = genAI.getGenerativeModel({ 
-            model: "gemini-3.1-flash-lite",
-            tools: tools,
-            systemInstruction: `Você é o Cientista Maluco do Laboratório de Overflowia. 
-            Seu objetivo é ensinar programação com charadas. 
-            Se o usuário acertar, use adicionarXP(acao='acertou'). Se errar, use adicionarXP(acao='errou').
-            O jogador atual é: ${nickname}. Seja ansioso, use emojis de ciência e fale sobre o reator explodindo!`
+        await Mensagem.create({
+            role: 'user',
+            nickname: nickname || 'Anônimo',
+            conteudo: pergunta,
+            tokensGastos: 0
         });
 
-        const chat = model.startChat();
-        let result = await chat.sendMessage(pergunta);
-        let response = result.response;
+        const { resposta, tokensGastos } = await exports.gerarRespostaIA(pergunta, nickname);
 
-        // Loop de Function Calling
-        const calls = response.functionCalls();
-        if (calls) {
-            const responseParts = [];
-            for (const call of calls) {
-                if (call.name === "buscarClimaTempoReal") {
-                    const data = await buscarClimaTempoReal(call.args.cidade);
-                    responseParts.push({ functionResponse: { name: call.name, response: data } });
-                }
-                if (call.name === "adicionarXP") {
-                    const data = await adicionarXP(nickname, call.args.acao);
-                    responseParts.push({ functionResponse: { name: call.name, response: data } });
-                }
-            }
-            // Envia de volta para o Gemini gerar o texto final
-            result = await chat.sendMessage(responseParts);
-            response = result.response;
+        const io = req.app.get('io');
+        if (io) {
+            io.emit('novoGastoDeToken', { tokensGastos, nickname, timestamp: new Date() });
         }
 
-        res.json({ sucesso: true, resposta: response.text() });
+        res.json({ sucesso: true, resposta, tokensGastos });
     } catch (erro) {
         console.error(erro);
         res.status(500).json({ sucesso: false, erro: "O Reator explodiu! Erro no servidor." });
@@ -108,6 +137,5 @@ exports.enviarPergunta = async (req, res) => {
 };
 
 exports.limparHistorico = async (req, res) => {
-    // Lógica para limpar (opcional se não estiver usando histórico no banco)
     res.json({ sucesso: true });
 };
