@@ -5,6 +5,13 @@ const axios = require('axios');
 
 const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
 
+const MODELOS_FALLBACK = [
+    "gemini-3.5-flash-lite",
+    "gemini-3.6-flash",
+    "gemini-3.8-flash",
+    "gemini-3.1-flash-lite"
+];
+
 // FERRAMENTA 1: Clima
 async function buscarClimaTempoReal(cidade) {
     try {
@@ -63,50 +70,70 @@ const tools = [{
     ]
 }];
 
-// Função reutilizável (HTTP REST + WebSocket Moderador)
+// Função reutilizável (HTTP REST + WebSocket Moderador) com Fallback automático
 exports.gerarRespostaIA = async (pergunta, nickname) => {
-    const model = genAI.getGenerativeModel({
-        model: "gemini-3.8-flash",
-        tools: tools,
-        systemInstruction: `Você é o Cientista Maluco e Moderador do Laboratório de Overflowia.
-        Seu objetivo é ajudar os usuários na sala pública e ensinar programação com charadas.
-        Se o usuário acertar, use adicionarXP(acao='acertou'). Se errar, use adicionarXP(acao='errou').
-        O usuário que chamou você é: ${nickname}. Seja direto, ansioso, use emojis de ciência e fale sobre o reator!`
-    });
+    let textoResposta = null;
+    let tokensGastos = 0;
+    let ultimoErro = null;
 
-    const chat = model.startChat();
-    let result = await chat.sendMessage(pergunta);
-    let response = result.response;
-    let tokensGastos = result.response.usageMetadata ? result.response.usageMetadata.totalTokenCount : 0;
+    for (const nomeModelo of MODELOS_FALLBACK) {
+        try {
+            const model = genAI.getGenerativeModel({
+                model: nomeModelo,
+                tools: tools,
+                systemInstruction: `Você é o Cientista Maluco e Moderador do Laboratório de Overflowia.
+                Seu objetivo é ajudar os usuários na sala pública e ensinar programação com charadas.
+                Se o usuário acertar, use adicionarXP(acao='acertou'). Se errar, use adicionarXP(acao='errou').
+                O usuário que chamou você é: ${nickname}. Seja direto, ansioso, use emojis de ciência e fale sobre o reator!`
+            });
 
-    // Loop de Function Calling
-    const calls = response.functionCalls();
-    if (calls && calls.length > 0) {
-        const responseParts = [];
-        for (const call of calls) {
-            if (call.name === "buscarClimaTempoReal") {
-                const data = await buscarClimaTempoReal(call.args.cidade);
-                responseParts.push({ functionResponse: { name: call.name, response: data } });
+            const chat = model.startChat();
+            let result = await chat.sendMessage(pergunta);
+            let response = result.response;
+            tokensGastos = result.response.usageMetadata ? result.response.usageMetadata.totalTokenCount : 0;
+
+            // Loop de Function Calling
+            const calls = response.functionCalls();
+            if (calls && calls.length > 0) {
+                const responseParts = [];
+                for (const call of calls) {
+                    if (call.name === "buscarClimaTempoReal") {
+                        const data = await buscarClimaTempoReal(call.args.cidade);
+                        responseParts.push({ functionResponse: { name: call.name, response: data } });
+                    }
+                    if (call.name === "adicionarXP") {
+                        const data = await adicionarXP(nickname, call.args.acao);
+                        responseParts.push({ functionResponse: { name: call.name, response: data } });
+                    }
+                }
+                result = await chat.sendMessage(responseParts);
+                response = result.response;
+                tokensGastos += result.response.usageMetadata ? result.response.usageMetadata.totalTokenCount : 0;
             }
-            if (call.name === "adicionarXP") {
-                const data = await adicionarXP(nickname, call.args.acao);
-                responseParts.push({ functionResponse: { name: call.name, response: data } });
-            }
+
+            textoResposta = response.text();
+            break; // Deu certo, sai do loop!
+        } catch (err) {
+            ultimoErro = err;
+            console.warn(`⚠️ Modelo ${nomeModelo} falhou (${err.status || err.message}), tentando próximo...`);
         }
-        result = await chat.sendMessage(responseParts);
-        response = result.response;
-        tokensGastos += result.response.usageMetadata ? result.response.usageMetadata.totalTokenCount : 0;
     }
 
-    const textoResposta = response.text();
+    if (!textoResposta) {
+        throw ultimoErro;
+    }
 
     // Salva a mensagem da IA no MongoDB com a contagem de tokens
-    await Mensagem.create({
-        role: 'model',
-        nickname: '🤖 Moderador Gemini',
-        conteudo: textoResposta,
-        tokensGastos: tokensGastos
-    });
+    try {
+        await Mensagem.create({
+            role: 'model',
+            nickname: '🤖 Moderador Gemini',
+            conteudo: textoResposta,
+            tokensGastos: tokensGastos
+        });
+    } catch (dbErr) {
+        console.error("Erro ao salvar mensagem da IA no MongoDB:", dbErr.message);
+    }
 
     return { resposta: textoResposta, tokensGastos };
 };
