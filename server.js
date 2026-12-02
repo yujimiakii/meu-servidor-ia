@@ -1,3 +1,5 @@
+const dns = require('dns');
+dns.setServers(['8.8.8.8', '1.1.1.1']);
 // 1. Bibliotecas
 const express = require('express');
 const http = require('http');
@@ -144,8 +146,12 @@ io.on('connection', (socket) => {
 
     // Sala Pública + Bot Moderador
     socket.on('novaMensagem', async (dados) => {
-        const texto = dados && (dados.texto || dados.mensagem || '').trim();
+        const textoBruto = typeof dados === 'string' ? dados : (dados && (dados.texto || dados.mensagem));
+        const texto = (textoBruto || '').trim();
         if (!texto) return;
+
+        // Garante que o aviso de digitação suma assim que a mensagem for enviada
+        socket.broadcast.emit('usuarioDigitando', { nickname, digitando: false });
 
         try {
             await Mensagem.create({
@@ -168,6 +174,7 @@ io.on('connection', (socket) => {
 
         // Gatilho do Agente IA (@gemini ou @bot)
         if (/(@gemini|@bot)/i.test(texto)) {
+            io.emit('usuarioDigitando', { nickname: "🤖 Moderador Gemini", digitando: true });
             try {
                 const { resposta, tokensGastos } = await chatController.gerarRespostaIA(texto, nickname);
 
@@ -192,6 +199,8 @@ io.on('connection', (socket) => {
                     isBot: true,
                     timestamp: new Date()
                 });
+            } finally {
+                io.emit('usuarioDigitando', { nickname: "🤖 Moderador Gemini", digitando: false });
             }
         }
     });

@@ -9,6 +9,7 @@
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css">
     
     <!-- Bibliotecas -->
+    <script src="https://cdn.socket.io/4.8.4/socket.io.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/canvas-confetti@1.6.0/dist/confetti.browser.min.js"></script>
 
@@ -19,6 +20,7 @@
             --bg-panel: #161b22;
             --text-color: #e6edf3;
             --accent: #00d4ff; /* Azul Bio */
+            --other-user: #c084fc; /* Roxo para outros cientistas */
             --danger: #ff4444;
         }
 
@@ -77,28 +79,57 @@
         .header {
             padding: 15px 25px; border-bottom: 1px solid #30363d;
             display: flex; justify-content: space-between; align-items: center;
+            gap: 10px; flex-wrap: wrap;
         }
 
         .header h2 { color: var(--primary); font-size: 1.1rem; }
+
+        .header-status {
+            display: flex; align-items: center; gap: 15px;
+        }
+
+        #online-counter {
+            font-size: 0.8rem;
+            color: var(--primary);
+            background: rgba(57, 255, 20, 0.1);
+            border: 1px solid rgba(57, 255, 20, 0.3);
+            padding: 5px 10px;
+            border-radius: 20px;
+        }
 
         #chat-window {
             flex-grow: 1; overflow-y: auto; padding: 25px;
             display: flex; flex-direction: column; gap: 20px;
         }
 
-        .message { max-width: 80%; padding: 15px; border-radius: 10px; line-height: 1.5; }
+        .message { max-width: 80%; padding: 15px; border-radius: 10px; line-height: 1.5; word-wrap: break-word; }
         
         .user-message {
             align-self: flex-end; background: #21262d;
             border-right: 4px solid var(--accent); color: var(--accent);
         }
 
-        .ia-message {
-            align-self: flex-start; background: #0d1117;
-            border-left: 4px solid var(--primary); border: 1px solid #30363d;
+        .other-user-message {
+            align-self: flex-start; background: #1c2128;
+            border-left: 4px solid var(--other-user); color: var(--text-color);
         }
 
-        .message-header { font-size: 0.7rem; margin-bottom: 8px; opacity: 0.6; text-transform: uppercase; }
+        .ia-message {
+            align-self: flex-start; background: #0d1117;
+            border: 1px solid #30363d; border-left: 4px solid var(--primary);
+        }
+
+        .message-header { font-size: 0.7rem; margin-bottom: 8px; opacity: 0.75; text-transform: uppercase; font-weight: bold; }
+
+        #typing-indicator {
+            min-height: 22px;
+            padding: 4px 25px;
+            font-size: 0.8rem;
+            font-style: italic;
+            color: #8b949e;
+            background: #10141a;
+            border-top: 1px solid #21262d;
+        }
 
         .input-area {
             padding: 15px 20px; border-top: 1px solid #30363d;
@@ -112,7 +143,7 @@
 
         .input-row { display: flex; gap: 10px; }
 
-        #pergunta { flex-grow: 1; background: transparent; border: 1px solid #30363d; padding: 12px; color: #fff; border-radius: 8px; }
+        #pergunta { flex-grow: 1; background: transparent; border: 1px solid #30363d; padding: 12px; color: #fff; border-radius: 8px; outline: none; font-family: inherit; }
 
         .btn-send { width: auto; margin-top: 0; background: var(--primary); }
 
@@ -150,8 +181,9 @@
     <div id="main-container">
         <div class="header">
             <h2><i class="fas fa-terminal"></i> OVERFLOWIA_OS v2.0</h2>
-            <div style="display: flex; align-items: center; gap: 10px;">
-                <span id="health-indicator" style="width: 12px; height: 12px; border-radius: 50%; background: grey; display: inline-block;"></span>
+            <div class="header-status">
+                <span id="online-counter">🟢 0 Usuários Online na Sala</span>
+                <span id="health-indicator" title="Status do Servidor" style="width: 12px; height: 12px; border-radius: 50%; background: grey; display: inline-block;"></span>
                 <button onclick="mostrarRanking()" style="width: auto; background: gold; margin-top: 0; padding: 8px 15px;"><i class="fas fa-trophy"></i> RANKING</button>
             </div>
         </div>
@@ -159,9 +191,12 @@
         <div id="chat-window">
             <div class="message ia-message">
                 <div class="message-header">SISTEMA</div>
-                Olá Cientista. O reator está estável. Você pode enviar perguntas comuns ou carregar um PDF/TXT para consultar como analista corporativo!
+                Olá Cientista! Bem-vindo à Sala Pública em Tempo Real. Converse livremente com os outros participantes ou mencione <strong>@gemini</strong> (ou <strong>@bot</strong>) para invocar o Moderador! Você também pode ativar o <strong>Modo Analista RAG</strong> para consultar um PDF/TXT.
             </div>
         </div>
+
+        <!-- Desafio Hacker: Indicador de Digitação -->
+        <div id="typing-indicator"></div>
 
         <div class="input-area">
             <!-- Barra de upload RAG -->
@@ -170,7 +205,7 @@
                 <input type="file" id="docUpload" accept=".pdf, .txt" style="color: #fff; font-size: 0.8rem;">
             </div>
             <div class="input-row">
-                <input type="text" id="pergunta" placeholder="Pergunte algo ou tire dúvida sobre o documento..." onkeypress="if(event.key==='Enter') enviarMsg()">
+                <input type="text" id="pergunta" placeholder="Converse na sala ou digite @gemini para chamar a IA..." onkeypress="if(event.key==='Enter') enviarMsg()">
                 <button class="btn-send" onclick="enviarMsg()"><i class="fas fa-paper-plane"></i></button>
             </div>
         </div>
@@ -186,12 +221,48 @@
     <script>
         let userNick = "";
         let authToken = "";
+        let socket = null;
+
+        // Controle do indicador "está digitando..."
+        let estaDigitando = false;
+        let typingTimeout = null;
+        const usuariosDigitando = new Set();
 
         // DETECÇÃO AUTOMÁTICA DE URL:
-        // Se estiver abrindo via Live Server (portas 5500, 5501, etc.), aponta para a porta 3000 do Node.
-        // Se estiver no Vercel ou acessando direto http://localhost:3000, usa a URL do próprio domínio.
+        // Se você subir o front-end na Vercel, coloque abaixo a URL do seu back-end no Render!
+        const RENDER_URL = "https://SUA-URL-DO-RENDER.onrender.com";
+        const isLocal = window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1" || window.location.protocol === "file:";
         const isLiveServer = window.location.port.startsWith("55") || window.location.protocol === "file:";
-        const API_URL = isLiveServer ? "http://localhost:3000/api" : window.location.origin + "/api";
+
+        let BACKEND_URL;
+        if (isLiveServer) {
+            BACKEND_URL = "http://localhost:3000";
+        } else if (!isLocal && window.location.hostname.includes("vercel.app") && !RENDER_URL.includes("SUA-URL-DO-RENDER")) {
+            BACKEND_URL = RENDER_URL;
+        } else {
+            BACKEND_URL = window.location.origin;
+        }
+
+        const API_URL = `${BACKEND_URL}/api`;
+
+        function escaparHTML(texto) {
+            const div = document.createElement('div');
+            div.textContent = texto;
+            return div.innerHTML;
+        }
+
+        function atualizarTypingUI() {
+            const indicator = document.getElementById('typing-indicator');
+            const lista = Array.from(usuariosDigitando);
+
+            if (lista.length === 0) {
+                indicator.textContent = "";
+            } else if (lista.length === 1) {
+                indicator.textContent = `${lista[0]} está digitando...`;
+            } else {
+                indicator.textContent = `${lista.join(', ')} estão digitando...`;
+            }
+        }
 
         async function entrarNoSistema() {
             const input = document.getElementById('nickname');
@@ -214,12 +285,104 @@
                 const data = await res.json();
                 authToken = data.token;
 
+                // Salva no localStorage conforme padrão da Sprint
+                localStorage.setItem('token_saas', data.token);
+                localStorage.setItem('userName', userNick);
+
+                // Conecta ao WebSocket enviando o Token JWT
+                conectarSocket();
+
                 document.getElementById('login-screen').classList.add('hidden');
                 checkHealth();
             } catch (err) {
                 alert("Erro ao autenticar no laboratório: " + err.message);
             }
         }
+
+        function conectarSocket() {
+            socket = io(BACKEND_URL, {
+                auth: {
+                    token: localStorage.getItem('token_saas')
+                }
+            });
+
+            socket.on('connect', () => {
+                console.log("🟢 Conectado ao WebSocket:", socket.id);
+            });
+
+            socket.on('connect_error', (err) => {
+                console.error("❌ Erro de autenticação/conexão WebSocket:", err.message);
+                const chatWindow = document.getElementById('chat-window');
+                chatWindow.innerHTML += `<div class="message" style="color:var(--danger)">Erro WebSocket: ${escaparHTML(err.message)}</div>`;
+            });
+
+            // Desafio Hacker: Contador de Usuários Online
+            socket.on('usuariosOnline', (total) => {
+                const counterEl = document.getElementById('online-counter');
+                counterEl.textContent = total === 1
+                    ? "🟢 1 Usuário Online na Sala"
+                    : `🟢 ${total} Usuários Online na Sala`;
+            });
+
+            // Desafio Hacker: Indicador de Digitação
+            socket.on('usuarioDigitando', ({ nickname, digitando }) => {
+                if (nickname === userNick) return;
+                if (digitando) {
+                    usuariosDigitando.add(nickname);
+                } else {
+                    usuariosDigitando.delete(nickname);
+                }
+                atualizarTypingUI();
+            });
+
+            // Recebimento de mensagens em tempo real (Broadcast)
+            socket.on('mensagemRecebida', (dados) => {
+                const chatWindow = document.getElementById('chat-window');
+                const ehMinhaMsg = !dados.isBot && dados.nickname === userNick;
+
+                if (dados.isBot) {
+                    const htmlResposta = marked.parse(dados.texto);
+                    chatWindow.innerHTML += `
+                        <div class="message ia-message">
+                            <div class="message-header">${escaparHTML(dados.nickname)}</div>
+                            ${htmlResposta}
+                        </div>
+                    `;
+
+                    if (dados.texto.toLowerCase().includes("acertou") || dados.texto.toLowerCase().includes("ganhou")) {
+                        confetti({ particleCount: 100, spread: 70, origin: { y: 0.6 }, colors: ['#39ff14', '#ffffff'] });
+                    }
+                } else {
+                    const classe = ehMinhaMsg ? 'user-message' : 'other-user-message';
+                    const prefixo = ehMinhaMsg ? '' : '👤 ';
+                    chatWindow.innerHTML += `
+                        <div class="message ${classe}">
+                            <div class="message-header">${prefixo}${escaparHTML(dados.nickname)}</div>
+                            ${escaparHTML(dados.texto)}
+                        </div>
+                    `;
+                }
+
+                chatWindow.scrollTop = chatWindow.scrollHeight;
+            });
+        }
+
+        // Evento de digitação no input
+        document.getElementById('pergunta').addEventListener('input', () => {
+            const modoDoc = document.getElementById('modoDoc').checked;
+            if (modoDoc || !socket || !socket.connected) return;
+
+            if (!estaDigitando) {
+                estaDigitando = true;
+                socket.emit('digitando');
+            }
+
+            clearTimeout(typingTimeout);
+            typingTimeout = setTimeout(() => {
+                estaDigitando = false;
+                socket.emit('parouDeDigitar');
+            }, 2000);
+        });
 
         async function enviarMsg() {
             const input = document.getElementById('pergunta');
@@ -230,10 +393,35 @@
 
             if (!texto) return;
 
+            // MODO 1: Sala Pública em Tempo Real via WebSocket
+            if (!modoDoc) {
+                if (!socket || !socket.connected) {
+                    alert("Conexão WebSocket não está ativa. Recarregue a página e faça login novamente.");
+                    return;
+                }
+
+                // Encerra o aviso de "digitando" ao enviar
+                clearTimeout(typingTimeout);
+                if (estaDigitando) {
+                    estaDigitando = false;
+                    socket.emit('parouDeDigitar');
+                }
+
+                socket.emit('novaMensagem', { texto });
+                input.value = "";
+                return;
+            }
+
+            // MODO 2: Consulta RAG com documento (HTTP FormData + JWT)
+            if (!fileInput.files[0]) {
+                alert("Por favor, selecione um arquivo PDF ou TXT!");
+                return;
+            }
+
             chatWindow.innerHTML += `
                 <div class="message user-message">
-                    <div class="message-header">${userNick} ${modoDoc ? '(Consulta Doc)' : ''}</div>
-                    ${texto}
+                    <div class="message-header">${escaparHTML(userNick)} (Consulta Doc)</div>
+                    ${escaparHTML(texto)}
                 </div>
             `;
             
@@ -241,34 +429,17 @@
             chatWindow.scrollTop = chatWindow.scrollHeight;
 
             try {
-                let response;
+                const formData = new FormData();
+                formData.append("arquivo", fileInput.files[0]);
+                formData.append("pergunta", texto);
 
-                if (modoDoc) {
-                    if (!fileInput.files[0]) {
-                        alert("Por favor, selecione um arquivo PDF ou TXT!");
-                        return;
-                    }
-
-                    const formData = new FormData();
-                    formData.append("arquivo", fileInput.files[0]);
-                    formData.append("pergunta", texto);
-
-                    // Envio com FormData e Token JWT na rota do RAG
-                    response = await fetch(`${API_URL}/chat/documento`, {
-                        method: 'POST',
-                        headers: {
-                            'Authorization': `Bearer ${authToken}`
-                        },
-                        body: formData
-                    });
-                } else {
-                    // Chat normal da Sprint anterior
-                    response = await fetch(`${API_URL}/chat`, {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ pergunta: texto, nickname: userNick })
-                    });
-                }
+                const response = await fetch(`${API_URL}/chat/documento`, {
+                    method: 'POST',
+                    headers: {
+                        'Authorization': `Bearer ${authToken}`
+                    },
+                    body: formData
+                });
 
                 const data = await response.json();
 
@@ -281,17 +452,12 @@
 
                 chatWindow.innerHTML += `
                     <div class="message ia-message">
-                        <div class="message-header">${modoDoc ? 'ANALISTA_CORPORATIVO' : 'CIENTISTA_IA'}</div>
+                        <div class="message-header">ANALISTA_CORPORATIVO</div>
                         ${htmlResposta}
                     </div>
                 `;
-
-                if (respostaFinal.toLowerCase().includes("acertou") || respostaFinal.toLowerCase().includes("ganhou")) {
-                    confetti({ particleCount: 100, spread: 70, origin: { y: 0.6 }, colors: ['#39ff14', '#ffffff'] });
-                }
-
             } catch (err) {
-                chatWindow.innerHTML += `<div class="message" style="color:red">Erro: ${err.message}</div>`;
+                chatWindow.innerHTML += `<div class="message" style="color:red">Erro: ${escaparHTML(err.message)}</div>`;
             }
             
             chatWindow.scrollTop = chatWindow.scrollHeight;
@@ -305,7 +471,7 @@
 
                 corpo.innerHTML = jogadores.map((j, i) => `
                     <div class="ranking-item ${i === 0 ? 'gold' : ''}">
-                        <span>${i+1}º ${j.nickname}</span>
+                        <span>${i+1}º ${escaparHTML(j.nickname)}</span>
                         <span>${j.xp} XP</span>
                     </div>
                 `).join('');

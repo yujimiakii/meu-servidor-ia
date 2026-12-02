@@ -81,7 +81,7 @@ exports.gerarRespostaIA = async (pergunta, nickname) => {
 
     // Loop de Function Calling
     const calls = response.functionCalls();
-    if (calls) {
+    if (calls && calls.length > 0) {
         const responseParts = [];
         for (const call of calls) {
             if (call.name === "buscarClimaTempoReal") {
