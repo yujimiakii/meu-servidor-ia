@@ -47,7 +47,7 @@ ${textoExtraido}
 PERGUNTA DO USUÁRIO: ${pergunta}
 `;
 
-        const model = genAI.getGenerativeModel({ model: "gemini-2.5-flash" });
+        const model = genAI.getGenerativeModel({ model: "gemini-3.8-flash" });
         const result = await model.generateContent(promptRAG);
         const resposta = result.response.text();
 

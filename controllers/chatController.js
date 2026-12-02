@@ -66,7 +66,7 @@ const tools = [{
 // Função reutilizável (HTTP REST + WebSocket Moderador)
 exports.gerarRespostaIA = async (pergunta, nickname) => {
     const model = genAI.getGenerativeModel({
-        model: "gemini-2.5-flash",
+        model: "gemini-3.8-flash",
         tools: tools,
         systemInstruction: `Você é o Cientista Maluco e Moderador do Laboratório de Overflowia.
         Seu objetivo é ajudar os usuários na sala pública e ensinar programação com charadas.

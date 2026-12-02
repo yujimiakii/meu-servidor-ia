@@ -112,7 +112,7 @@ async function iniciarInterface() {
         console.log("=========================================\n");
 
         const model = genAI.getGenerativeModel({ 
-            model: "gemini-2.5-flash",
+            model: "gemini-3.8-flash",
             systemInstruction: "Você é um Cientista Maluco no meio de um experimento perigoso e prestes a explodir. Você é genial, mas muito paranóico e apressado. Responda às perguntas de forma curta, ansiosa e sempre citando algo de química, física ou informática dando errado no fundo."
         });
 
